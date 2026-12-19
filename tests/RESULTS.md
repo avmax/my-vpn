@@ -182,3 +182,131 @@ auto-renew the exit, or keep a working second exit (Almaty is degraded since 202
 - Standby: `timeweb-almaty` (shared production host, Xray on 8443; Moscow transit; since 2026-10-13 large transfers stall). Router:
   `vpn-mode server timeweb-almaty`; devices: pick it in Shadowrocket.
 - Router: split only (XKeen, policy `xkeen`, PPE off). The AmneziaWG fallback (manual 5.8) is prepared but not configured.
+
+
+## Xorek addition — 2026-11-25
+
+- Host: `64.188.119.205`, Debian 12, shared VetPodbor production server.
+- Deployed only Xray 26.7.28 using `xray-only.yml`, Reality/Vision on TCP 8443, SNI/target `kolesa.kz`.
+- Kept Docker/Caddy ports 80/443 and existing services unchanged. VetPodbor HTTPS returned 200 before and after;
+  web, API, and PostgreSQL containers remained healthy, with unchanged uptime.
+- Used the generated **iPhone** credentials in an isolated Xray client on Almaty: Cloudflare trace reported
+  `ip=64.188.119.205`, `loc=DE`, `colo=FRA`; gstatic 204, YouTube 200 (1.22 s), Instagram 200 (1.98 s).
+  CacheFly 10 MiB completed in 2.78 s, approximately 30.2 Mbit/s end to end from Almaty through Xorek.
+- The same isolated client on the home router timed out. Additional temporary Reality listeners on 2053, 2087,
+  and 30443 also timed out from home. A direct TLS probe on 8443 failed before TCP connect completed.
+  This supports a path/reachability problem from MGTS; it does not establish the filtering operator or Tinkoff behavior.
+- Xorek is included in the device subscriptions, with Tinkoff verification pending. Router stays on Almaty.
+- The attached iPhone routing file matched the generated rules apart from case/comments. The updated file adds only
+  `IP-CIDR,64.188.119.205/32,DIRECT,no-resolve`. Existing server credentials are unchanged.
+
+## iPhone on Tinkoff — 2026-11-26, 00:00 MSK
+
+- User reports Xorek works, while selecting Almaty or Hostung stops Telegram and YouTube. Explicitly confirmed
+  **Tinkoff mobile data, Wi-Fi off**; the home router is outside this failing path.
+- All three live Xray services were active on 26.7.28. The generated iPhone UUID, Vision flow, SNI and short ID
+  matched each live listener; no minimum/maximum client version or custom time window was configured.
+- Isolated Xray clients using the **iPhone** subscription credentials passed the following controls:
+  - Xorek → Almaty: correct Almaty exit IP, gstatic 204, YouTube 200, Telegram web 200, 10 MiB in 5.25 s.
+  - Home router → Almaty: correct Almaty exit IP, the same HTTP checks passed, 10 MiB in 2.75 s.
+  - Xorek → Hostung Reality: correct Hostung exit IP, the same HTTP checks passed, 10 MiB in 0.63 s.
+  - Xorek → Hostung XHTTP: correct Hostung exit IP, the same HTTP checks passed, 10 MiB in 0.69 s.
+  - Almaty → Xorek: correct Xorek exit IP, the same HTTP checks passed, 10 MiB in 2.76 s.
+- SOCKS5 UDP-associate tests through the iPhone Reality profiles received valid DNS answers from 1.1.1.1
+  through Almaty, Hostung and Xorek. Almaty/Hostung host firewalls allow their VPN listener ports.
+- These controls rule out a general server outage or invalid generated iPhone credentials. They do not reproduce
+  Shadowrocket on Tinkoff or establish native Telegram/video playback. Carrier-path filtering is a leading
+  hypothesis, not a confirmed diagnosis for this mobile connection. A synchronized phone retry was requested
+  while monitoring packet metadata at the Almaty and Hostung VPN listeners. The five-minute monitor ended
+  without confirmation of a phone retry; no captured attempt could be attributed to the iPhone. This is not
+  evidence of blocking by itself. The temporary probe clients and monitors stopped normally.
+- No production VPN settings or iPhone routing rules were changed for this investigation.
+
+## Hostung replacement address — 2026-11-26
+
+- Support supplied `213.209.135.1` as a free replacement candidate, already assigned alongside `.6` on the same VPS.
+  Verified both addresses on `ens3` and Xray listening on `*:443`. SSH through the router to the new IP authenticated
+  with the existing key and matched the old IP's known SSH host key.
+- Direct router-originated traffic used the MGTS WAN (`eth2.30`), with no Xray redirect in the OUTPUT NAT path.
+  HTTPS to the new IP with the existing `vpnhostung.avmax.me` SNI/certificate returned 200 in all five repeat checks
+  (0.42–0.44 s). The same HTTPS check to old `.6` still timed out before TCP connect.
+- Full isolated tunnels from the router to `.1`, using the iPhone credentials:
+  - Reality: gstatic 204, YouTube 200, Telegram web 200; CacheFly 10 MiB in 1.98 s (~42 Mbps).
+  - XHTTP: the same HTTP checks passed; CacheFly 10 MiB in 1.80 s (~47 Mbps).
+  - Almaty → `.1` Reality also passed, with 10 MiB in 1.77 s.
+- The exit-IP trace still reports `.6`: `.1` currently accepts incoming connections while `.6` remains the VPS's
+  selected outbound source. This is expected during the dual-address test and does not invalidate the new endpoint test.
+- Updated the Hostung inventory address and regenerated all device profiles with unchanged credentials/names.
+  Both Hostung transports now use `.1`; Almaty and Xorek subscription entries are byte-for-byte unchanged.
+  Rules add only `IP-CIDR,213.209.135.1/32,DIRECT,no-resolve`, retaining `.6` during the transition.
+- Updated and validated the router's stored Hostung profile; added `.1` to its persistent/live exclusion list.
+  The router remains on Almaty. Local and remote subscription backups were saved before publishing.
+- Published with `sub-shared.yml -l timeweb-almaty` (no failures, no Caddy configuration change or reload).
+  Fetched all three live device subscriptions and `avmax-split.conf`: HTTP 200 and exact generated-file matches.
+  Downloadable rules copy: `~/Downloads/avmax-split-2026-11-26.conf`.
+- Tinkoff testing of the new address remains pending. Do not ask support to remove `.6` until mobile validation
+  and the `vpnhostung.avmax.me` DNS/client cutover are complete.
+
+## Actual Mac Shadowrocket comparison — 2026-11-28
+
+- Switched the actual running Mac Shadowrocket application through all four avmax profiles with routing set to Config.
+  Used ordinary Mac curl/yt-dlp traffic through its active VPN (no interface binding, no separate Xray test client).
+- Mac: Shadowrocket 2.2.92 build 3445. USB-connected iPhone 17 Pro: iOS 27.2.1, Shadowrocket 2.2.93 build 3488,
+  verified via Apple's paired-device tools. This version difference is a hypothesis to test, not an established cause.
+- Hostung Reality and XHTTP (`213.209.135.1:443`): trace confirmed Hostung's existing outbound `.6`, YouTube and
+  Telegram web returned 200, and actual YouTube video data returned 206 (195,278 bytes, 1.61 s / 0.43 s respectively).
+- Almaty (`92.118.115.34:8443`): trace confirmed the KZ exit, YouTube returned 200 and actual video data returned
+  206 (195,278 bytes, 1.07 s). Telegram `/k/` passed initially; the root URL had one SSL timeout. Three follow-up
+  requests (root, `/k/`, `/a/`) all passed in 0.86–0.98 s. Native Telegram messaging/calls were not tested.
+- Xorek (`64.188.119.205:8443`): trace, YouTube and both Telegram requests timed out in TLS; video extraction also
+  timed out. Xray on Xorek remained active on 26.7.28 when checked through the working connection.
+- Restored the Mac's original Hostung Reality selection, VPN on, Config routing. No server configuration changed.
+- iPhone is paired and reachable over USB. Mirroring initially targeted the old iPhone 12; selected the 17 Pro and
+  user completed setup/authentication, but Mirroring repeatedly reported "Mac Locked" even while the user used the Mac.
+  Do not interpret this error as proof the Mac is locked. Direct app-container reads failed through devicectl.
+  USB syslog monitoring works; phone testing remains in progress and must not be represented as completed Mac-equivalent tests.
+
+## MacBook Pro bypassing router VPN — 2026-12-15
+
+- User reported `2ip.io` showing the home ISP address `46.138.10.36` despite `vpn-status` being on.
+  Router VPN was running with Hostung selected, using endpoint `213.209.135.1:443`.
+- Control test from Zlata's MacBook Air (`192.168.1.104`), with local VPN profiles disconnected and no system proxy:
+  `2ip.io` returned `213.209.135.6`; its HTML page identified Stockholm, Sweden. Cloudflare trace agreed.
+  YouTube `generate_204` returned 204 and Telegram `/k/` returned 200. This tests HTTP reachability, not video playback.
+- User identified the affected MacBook Pro as `192.168.1.109`. The router mapped it to `fe:a7:e9:aa:a8:64`,
+  active but unregistered, with no connection policy. The separately saved `c0:c7:db:49:ee:d3` MacBook Pro
+  entry was offline and was not changed.
+- Registered `fe:a7:e9:aa:a8:64` as `MacBook Pro - Idushyy`, assigned `Policy0` (`xkeen`), and saved the router
+  configuration. Verified the device is registered, active, permitted, and assigned to `Policy0` in live state
+  and the corresponding binding in running configuration. All 12 observed external connection records for
+  `192.168.1.109` carried policy mark `268434090` (`0xffffaaa`) after assignment.
+- Direct SSH to `Idushyy@192.168.1.109:22` was refused, so post-change exit-IP and application checks on that
+  Mac remain pending Remote Login being enabled. Policy-mark verification alone is not an end-to-end VPN test.
+- The user subsequently confirmed: "Thanks! It works!" Direct automated application tests on that Mac were not performed.
+
+## Instructions review and production router update — 2026-12-19
+
+- Updated README, architecture and user instructions for Hostung's replacement endpoint, all three configured
+  servers, the `my-vpn` command, per-device router policy assignments, separate Shadowrocket subscription/rules
+  refresh, and the private token embedded in the rules-file update URL. No Uzbekistan server is in the inventory.
+- Follow-up to Nov 28: the user reported Hostung working on the iPhone after refreshing/reconnecting. This does
+  not establish that all servers/transports work on the iPhone or that a specific client-version difference caused the issue.
+- Fresh checks: router VPN on, Hostung selected, Reality; Hostung Xray 26.7.28 and Caddy active. Xorek's Xray
+  26.7.28 is active via an SSH jump through Hostung. The MacBook Pro .109 policy binding persists.
+- Almaty (`92.118.115.34`) SSH timed out directly and through Hostung. DNS `vpn.avmax.me` still points there;
+  HTTPS fetches of mac/iphone subscriptions and the rules file all timed out. Subscription publication is blocked.
+  No DNS migration, changes to shared application services, or server-core upgrades were made.
+- Regenerated clients without warnings. All three device subscriptions have four expected entries and unchanged
+  bytes; the Shadowrocket rules file is also unchanged from the local prior release. Only generated Happ metadata changed.
+  Validated direct rules for Hostung .1/.6, Almaty and Xorek. Client backups and router backups are private/local.
+- Router outbound/server profiles and controller already matched source. Active routing and both stored routing
+  variants were stale; refreshed them plus `ip_exclude.lst`, preserving Hostung/Reality/on. Staged combined Xray
+  config passed validation before activation. Added Xorek's IP to exclusions; verified its membership in the live
+  `user_exclude` set after the asynchronous firewall refresh settled. All deployed JSON files match generated files.
+- After deployment, this control Mac had all local VPN services disconnected. Requests bound to Wi-Fi `en0`
+  used local IP `192.168.1.92`: Cloudflare trace returned `213.209.135.6`, `loc=SE`; 2ip returned the same IP;
+  YouTube `generate_204` returned 204 (0.71 s) and Telegram `/k/` returned 200 (0.86 s).
+  These establish HTTP reachability through the router, not video playback or native messaging/calls.
+- Checks: all 10 CLI unit tests passed on macOS Bash; shell syntax and `git diff --check` passed. All three
+  Ansible playbooks passed syntax checks. Target lists confirmed both shared hosts are excluded from `site.yml`,
+  and subscription deployment is limited to Almaty. Independent code/doc review findings were corrected.

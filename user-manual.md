@@ -24,23 +24,28 @@ cp inventory/hosts.example.yml inventory/hosts.yml
 
 ## 2. Exit server
 
-### Where to rent (tested from the home MGTS line)
+### Existing exits and new rentals
 
 | Provider | Result |
 |---|---|
-| **hostung.net**, VPS S-1, Germany (Cherry Servers) | **in use.** $3.19/month, 100–280 Mbit/s |
-| HostKey (Helsinki, Amsterdam) | fast, but its terms exclude Russian residents |
-| VDSina (Amsterdam) | blocked: TLS on 443 never connects |
-| Avoid | Hetzner, Vultr, Linode, Scaleway, Contabo (blocked or throttled); Aeza, PQ.Hosting (sanctioned); Timeweb (routes via Russia) |
+| Hostung (`hostung-de`) | Current router exit, replacement endpoint `213.209.135.1:443`. Old `.6` was still the outbound address in the Dec 15 test |
+| Timeweb Almaty (`timeweb-almaty`) | Shared host; Dec 19 SSH/subscription checks timed out. Do not select as a fallback without a fresh tunnel test |
+| Xorek (`xorek-de`) | Shared host; service active through Hostung on Dec 19, but last direct home tunnel test failed |
+| Dicloud, Uzbekistan | Discussed for a one-day test; not yet present in the inventory. Keep any new server unpublished (`ready: false`) until tested |
+
+Earlier provider measurements are dated in [tests/RESULTS.md](tests/RESULTS.md). Reachability, prices and payment
+conditions can change; test the offered IP from both home and mobile networks before committing to a rental.
 
 ### New server: steps
 
-1. **Rent:** Ubuntu 24.04, monthly billing, cheapest plan (1 vCPU / 1 GB is enough).
+1. **Rent:** Ubuntu 24.04, 1 vCPU / 1 GB for a small personal VPN. Choose daily billing for a one-day test if offered.
 2. **Check from home before anything else:**
    ```bash
    tests/reach.sh <ip>
    ```
-   Keep it only if ping works, both `tcp 22` lines show `SSH-2.0-…`, and `tcp 443` shows `rc=7` (`28` means blocked).
+   An SSH banner confirms SSH reachability. Curl `rc=7` on an unused 443 port is a connection failure, not proof
+   that a future TLS tunnel will work; `28` is a timeout, not proof of filtering. ICMP may be disabled.
+   After installation, test the actual VPN listener and application traffic from each intended network.
 3. **Add your SSH key.** You type the root password from the provider's email:
    ```bash
    ssh-copy-id -i ~/.ssh/id_ed25519.pub root@<ip>
@@ -55,7 +60,7 @@ cp inventory/hosts.example.yml inventory/hosts.yml
    ```
 6. **Install** (firewall, SSH hardening, website + certificate, Xray on 443, AmneziaWG):
    ```bash
-   cd ansible && ../.venv/bin/ansible-playbook site.yml -l new-server && cd ..
+   cd ansible && ../.venv/bin/python -m ansible.cli.playbook site.yml -l new-server && cd ..
    ```
    If a brand-new server fails with `Could not get lock /var/lib/dpkg`, Ubuntu's first-boot updates are running. Wait 15 minutes and run it again.
 7. **Test from home:**
@@ -64,33 +69,40 @@ cp inventory/hosts.example.yml inventory/hosts.yml
    tests/router-tunnel.sh new-server       # exit country, Instagram/YouTube/Claude, 100 MB speed
    UT=0 tests/availability.sh new-server   # services as the server sees them
    ```
-   Pass: the exit shows the server's country, speed is above 50 Mbit/s, and there's no `RUSSIAN HOP`. YouTube should show the
-   server's country, and Netflix should land on `/xx-en/` (not 403). Curl gets a 403 "challenge" from claude.ai and chatgpt.com;
-   that's normal, so check those in a browser.
+   Check the exit IP, sustained transfers and actual YouTube/Telegram use. Compare speed with the purchased
+   international bandwidth: a 10 Mbit/s test VPS cannot pass a 50 Mbit/s threshold. Geolocation and traceroute
+   are diagnostic clues, not guarantees. An HTTP challenge from a site needs a browser check, not an automatic pass.
+   Test the iPhone separately on mobile data and home Wi-Fi; a Mac test does not establish phone compatibility.
 8. **Give it to devices:** delete `ready: false`, run `clients/gen.py`, and publish (next section). Then pick it in Shadowrocket.
 9. **Give it to the router:** see [5.6](#56-switch-the-routers-exit-server).
 
 ### Publish subscriptions (vpn.avmax.me)
 
 Devices pull their server list and rules from `https://vpn.avmax.me/s/<token>/…`. The exact URLs are in
-`clients/out/SUBSCRIPTION-URLS.txt`. Today they're served from Almaty (DNS `vpn` → 92.118.115.34).
+`clients/out/SUBSCRIPTION-URLS.txt` (per-device server lists). For the rules URL, replace the final device name
+in one of those URLs with `avmax-split.conf`; `clients/out/shadowrocket-import-url.txt` contains its import deep link.
+DNS `vpn` points to Almaty (`92.118.115.34`). On Dec 19 the host was
+unreachable over SSH and subscription HTTPS; recover access before publishing or requesting a refresh.
 
 ```bash
 .venv/bin/python clients/gen.py
-cd ansible && ../.venv/bin/ansible-playbook sub-shared.yml -l timeweb-almaty && cd ..
+cd ansible && ../.venv/bin/python -m ansible.cli.playbook sub-shared.yml -l timeweb-almaty && cd ..
 ```
 
-Run this after any change to servers or rules. Devices pick it up on their next refresh.
+Run this after any change to servers or rules. Back up the current files first, then verify every deployed
+subscription and rules file matches the generated version. Devices pick it up on their next successful refresh.
 
-### Shared host (Almaty): Xray only
+### Shared hosts (Almaty and Xorek): Xray only
 
 ```bash
-cd ansible && ../.venv/bin/ansible-playbook xray-only.yml -l timeweb-almaty && cd ..
+cd ansible && ../.venv/bin/python -m ansible.cli.playbook xray-only.yml -l timeweb-almaty && cd ..
 ```
 
-Keep it in group `no_deploy`, with port 8443 and Reality target `kolesa.kz`. Its web server and firewall stay untouched.
+Keep shared hosts in group `no_deploy`, with port 8443 and Reality target `kolesa.kz`. Their existing web servers and firewalls stay untouched.
+For Xorek, use the same command with `-l xorek-de`. Xorek has unrelated application services on ports 80/443;
+inspect the current layout before deployment and never run `site.yml` there.
 
-To remove it completely (and move the `vpn` DNS record to wherever subscriptions go next):
+To remove VPN and subscription hosting from **Almaty** completely (and move the `vpn` DNS record to wherever subscriptions go next):
 
 ```bash
 ssh root@92.118.115.34 'systemctl disable --now xray xray-geo-update.timer; rm -rf /usr/local/bin/xray /usr/local/etc/xray /usr/local/share/xray /etc/systemd/system/xray*; ufw delete allow 8443/tcp'
@@ -102,7 +114,7 @@ ssh root@92.118.115.34 'sed -i "/import \/etc\/caddy\/avmax-vpn.caddy/d" /etc/ca
 Put a cheap Moscow VPS under `msk` in the inventory, then:
 
 ```bash
-cd ansible && ../.venv/bin/ansible-playbook site.yml -l msk && ../.venv/bin/ansible-playbook site.yml -l eu -e msk_link_enabled=true && cd ..
+cd ansible && ../.venv/bin/python -m ansible.cli.playbook site.yml -l msk && ../.venv/bin/python -m ansible.cli.playbook site.yml -l eu -e msk_link_enabled=true && cd ..
 .venv/bin/python clients/gen.py
 ```
 
@@ -117,7 +129,8 @@ cd ansible && ../.venv/bin/ansible-playbook site.yml -l msk && ../.venv/bin/ansi
    open "shadowrocket://add/sub://$(printf %s "$u" | base64 | tr '+/' '-_' | tr -d '=\n')?remark=avmax"
    ```
    Group **avmax** appears. (Manual way: **+ → Type: Subscribe → URL**. The **Import…** button won't take links.)
-3. **Rules:** **Config** tab → **+** → paste the `avmax-split.conf` URL from `SUBSCRIPTION-URLS.txt` → **Use Config**.
+3. **Rules:** take the Mac subscription URL in `SUBSCRIPTION-URLS.txt` and replace its final `mac` path segment
+   with `avmax-split.conf`. **Config** tab → **+** → paste that HTTPS URL → **Use Config**.
    Then on **Home**, set **Global Routing → Config**.
 4. **Settings → Proxy → Proxy Type: None (TUN Mode).** With **HTTP**, Shadowrocket also sets the system proxy
    127.0.0.1:1082; apps that copied it (Claude) stop working once Shadowrocket is off. Restart such apps after the change.
@@ -157,7 +170,20 @@ The same steps work for a family member's iPhone; it then shares your login.
 9. **Check:** on mobile data ipinfo.io shows the exit. On home Wi-Fi Shadowrocket shows *Not Connected* and ipinfo.io still
    shows the exit (via the router).
 
-**Update servers:** swipe the **avmax** group left → **Update**.
+**Server subscription:** the routing config does not add servers. If no subscription group is visible on the iPhone,
+open `clients/out/iphone/shadowrocket-1-subscribe.png` on the Mac and scan it with the iPhone Camera,
+then follow the Shadowrocket import prompt. This imports the server subscription separately from the routing config.
+For an existing subscription, tap the circular-arrow refresh button on the **avmax** group (visible in the
+user's screenshots). Other versions may expose refresh in the subscription details; do not assume a swipe gesture.
+
+Scanning an individual `reality-<server>.png` adds a **local server**, not an entry managed by the avmax subscription.
+Hostung's `avmax-hostung-de` and `avmax-hostung-de-xhttp` entries are two transports to one server, not two VPSs.
+
+**After adding a server:** also refresh `avmax-split.conf` under **Config**, then select **Use Config** and keep
+**Global Routing → Config**. The refreshed file includes the new server IP in the direct rules. If the app cannot
+refresh the file, import the newly generated `clients/out/sub/avmax-split.conf` instead. VLESS credentials stay
+in the server subscription, but the rules file contains a private subscription-token URL in `update-url`.
+Treat the rules file as private too.
 
 ---
 
@@ -238,31 +264,60 @@ XKeen only proxies members of the connection policy `xkeen`:
 2. **Policy bindings:** drag devices from **Default policy** onto `xkeen`.
 3. Whole home: make `xkeen` the default policy of the **Home** segment.
 
+The current setup uses **per-device assignments**, not a whole-home default. On a new Mac/iPhone, set its
+private Wi-Fi address to **Fixed** for `Keenetic-0650`, identify its current IP/MAC in the router, register it,
+and assign `xkeen`. A saved device with the same name but another MAC may be an old entry.
+
+`my-vpn status` being on does **not** prove that this device is assigned or that the selected server is reachable.
+With local VPN apps disconnected, open `https://2ip.io/` or `https://1.1.1.1/cdn-cgi/trace` on the device itself.
+Compare the IP with the server's observed outbound IP. Russian sites may intentionally see the home ISP IP.
+The Dec 15 MacBook Pro issue was fixed by assigning its actual Wi-Fi MAC, and the user confirmed recovery.
+
 ### 5.6 Switch the router's exit server
 
 ```bash
-ssh root@192.168.1.1 vpn-mode servers                 # list; * = in use
-ssh root@192.168.1.1 vpn-mode server timeweb-almaty   # switch (config tested first; ~5 s blip)
-ssh root@192.168.1.1 vpn-mode server hostung-de       # back
+my-vpn servers                 # numbered list; current server marked
+my-vpn switch                  # choose by number; Enter or q cancels
+my-vpn switch hostung-de        # or choose by name
 ```
 
-The list holds every exit in the inventory except `ready: false` ones. After adding or removing a server, refresh it:
+Install `my-vpn` on the control Mac using the [README instructions](README.md#router-vpn-onoff-switch-server).
+Switching preserves on/off state; choosing the current server does not restart it.
+
+The list holds every exit in the inventory except `ready: false` ones. For a profile/rule update, first record
+`my-vpn status` and back up `/opt/etc/xray` and `/opt/etc/xkeen/ip_exclude.lst` privately. Refresh the stored files:
 
 ```bash
 .venv/bin/python clients/gen.py
 R=root@192.168.1.1; X=clients/out/keenetic/xkeen
-ssh $R 'rm -rf /opt/etc/xray/servers && mkdir -p /opt/etc/xray/servers' && scp -O $X/servers/*.json $R:/opt/etc/xray/servers/
-scp -O $X/05_routing.json $R:/opt/etc/xray/configs/ && scp -O $X/ip_exclude.lst $R:/opt/etc/xkeen/ && ssh $R xkeen -restart
+ssh $R 'mkdir -p /opt/etc/xray/servers /opt/etc/xray/routing'
+scp -O $X/servers/*.json $R:/opt/etc/xray/servers/
+scp -O $X/routing/*.json $R:/opt/etc/xray/routing/
+scp -O $X/ip_exclude.lst $R:/opt/etc/xkeen/
 ```
 
-New exits' IPs must reach the router's direct list (the last line), or devices running Shadowrocket at home get tunnelled twice.
+Apply the **previously selected** server and routing mode. For the current Hostung/Reality setup:
+
+```bash
+ssh root@192.168.1.1 vpn-mode server hostung-de
+ssh root@192.168.1.1 vpn-mode via reality
+my-vpn status
+```
+
+Use the underlying `vpn-mode server` command here: `my-vpn switch` intentionally skips a server already selected.
+This refreshes the active outbound after an IP change. Both commands keep the previous on/off state; a running
+VPN briefly restarts. Validate the combined config with `xray run -test` as in 5.4 and test a policy-assigned client.
+XKeen's firewall/ipset refresh may finish after the restart command returns; allow it to settle and verify the
+new server address is in `user_exclude` with `ipset test user_exclude <ip>` on the router.
+If a server was retired, remove only its named stored profile after selecting a working replacement.
+New exits' IPs must reach the router's direct list, or devices running Shadowrocket at home get tunnelled twice.
 
 ### 5.7 VPN on/off
 
 ```bash
-ssh root@192.168.1.1 vpn-mode off       # everything direct: Russian sites work, blocked ones don't
-ssh root@192.168.1.1 vpn-mode on        # Russian direct, the rest via VPN
-ssh root@192.168.1.1 vpn-mode status
+my-vpn off       # everything direct
+my-vpn on        # assigned devices: Russian direct, the rest via VPN
+my-vpn status
 ```
 
 - **Without a terminal:** `http://192.168.1.1` → **Internet → Connection priorities → Policy bindings**, then move the devices
@@ -293,7 +348,7 @@ This only works with our own exit, which runs AmneziaWG (Almaty doesn't).
 ```
 
 `example.com` covers it and all subdomains. `full:api.example.com` is one exact host, and `geosite:yandex` is a whole category.
-Then run `gen.py`, publish subscriptions (section 2), and copy the router files (5.4).
+Then run `gen.py`, publish subscriptions (section 2), and update the router files (5.6).
 
 **Find all of a company's domains:**
 
@@ -315,12 +370,13 @@ Then run `gen.py`, publish subscriptions (section 2), and copy the router files 
 
 | Symptom | Fix |
 |---|---|
-| Home internet is broken | `ssh root@192.168.1.1 vpn-mode off`, or switch server: `vpn-mode server timeweb-almaty` (5.6) |
+| Home internet is broken | `my-vpn off` for direct access, or `my-vpn switch` to an exit with a fresh successful test (5.6) |
+| One Mac shows the ISP IP despite VPN on | Match its current Wi-Fi MAC/IP, register it and assign `xkeen` (5.5); test with local VPN apps off |
 | In calls, others stop hearing you every ~5 min | The router's accelerator is back on. Turn it off (5.1, step 5) |
-| Claude on this Mac stops after a VPN change | Shadowrocket off, Amnezia on, then investigate |
-| Shadowrocket says connected, but nothing loads | Server Xray is newer than 26.7.28. Keep `xray_version: 26.7.28` |
+| An app stops after a VPN change | Check the selected server, DNS and stale system-proxy settings; reconnect and compare another app before switching protocols |
+| Shadowrocket says connected, but nothing loads | Check server reachability and refresh servers/rules when the subscription host is available. Reconnect and compare Wi-Fi/mobile data. Keep the tested Xray pin, but do not assume every failure is a version mismatch |
 | Instagram fails now and then | The exit routes through Russia (Almaty). Use `hostung-de` |
-| New server: `tcp 443 rc=28` in `reach.sh` | Blocked from MGTS. Cancel it; a new IP from the same provider won't help |
+| New server: `tcp 443 rc=28` in `reach.sh` | Timeout: check the service/listener/firewall and compare networks. A replacement IP can help; Hostung's .1 replacement worked where .6 failed |
 | `ssh root@192.168.1.1`: "Connection refused" | SSH didn't start. Unplug the router's USB stick, plug it back in, wait 1 min. Then do 5.3 step 5 |
 | `scp` to the router fails | Add `-O` |
 | Shadowrocket Import: "not in the correct format" | Use a Subscribe URL, a QR code, or `open "vless://…"` |

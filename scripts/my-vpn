@@ -1,0 +1,122 @@
+#!/bin/bash
+# Mac command for the existing Keenetic vpn-mode controller. macOS Bash 3.2 compatible.
+set -euo pipefail
+export LC_ALL=C
+
+usage() {
+  cat <<'HELP'
+Usage: my-vpn [status|on|off|servers|switch [NAME]|help]
+
+  status        Show router VPN status (also the default).
+  on            Start the router VPN.
+  off           Stop the router VPN.
+  servers       List configured servers; mark the current one.
+  switch        Choose a server by number. Enter or q cancels.
+  switch NAME   Select a server directly, e.g. timeweb-almaty.
+
+Switching keeps the VPN on/off state. If it is off, use my-vpn on to start it.
+Connect to your home network to reach the router.
+HELP
+}
+
+remote() {
+  # Never let SSH consume the menu's keyboard/piped input.
+  ssh -nT -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=yes \
+    root@192.168.1.1 "$1"
+}
+
+fail() { printf 'my-vpn: %s\n' "$*" >&2; exit 1; }
+
+load_servers() {
+  local output line
+  output=$(remote 'vpn-mode servers')
+  servers=()
+  current=''
+  while read -r line; do
+    [ -n "$line" ] || continue
+    if [[ "$line" == '* '* ]]; then
+      line=${line#\* }
+      current=$line
+    fi
+    [[ "$line" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail 'Unexpected server list from router.'
+    servers+=("$line")
+  done <<< "$output"
+  [ "${#servers[@]}" -gt 0 ] || fail 'No VPN servers configured on the router.'
+}
+
+show_servers() {
+  local i suffix
+  printf 'Router VPN servers:\n'
+  for ((i=0; i<${#servers[@]}; i++)); do
+    suffix=''
+    [ "${servers[i]}" != "$current" ] || suffix=' (current)'
+    printf '  %d) %s%s\n' "$((i+1))" "${servers[i]}" "$suffix"
+  done
+}
+
+switch_server() {
+  local selected=${1:-} choice i found status before_mode=
+  load_servers
+  if [ -z "$selected" ]; then
+    show_servers
+    while :; do
+      printf '\nChoose a number (Enter to cancel): '
+      if ! IFS= read -r choice || [ -z "$choice" ] || [[ "$choice" == [qQ] ]]; then
+        printf 'Cancelled.\n'
+        return 0
+      fi
+      for ((i=0; i<${#servers[@]}; i++)); do
+        if [ "$choice" = "$((i+1))" ]; then selected=${servers[i]}; break; fi
+      done
+      [ -z "$selected" ] || break
+      printf 'Enter a number from 1 to %d.\n' "${#servers[@]}"
+    done
+  fi
+  # Only names obtained from the router can enter a remote shell command.
+  found=false
+  for i in "${servers[@]}"; do
+    [ "$selected" != "$i" ] || found=true
+  done
+  "$found" || fail "Unknown server: $selected. Use my-vpn servers."
+  if [ "$selected" = "$current" ]; then
+    printf 'Already selected: %s.\n' "$selected"
+  else
+    status=$(remote 'vpn-mode status')
+    case "$status" in
+      'vpn: on,'*) before_mode=on ;;
+      'vpn: off,'*) before_mode=off ;;
+      *) fail 'Cannot determine router VPN state.' ;;
+    esac
+    printf 'Switching to %s...\n' "$selected"
+    remote "vpn-mode server $selected" >/dev/null
+  fi
+  status=$(remote 'vpn-mode status')
+  printf '%s\n' "$status"
+  [[ "$status" == *", server: $selected, outbound:"* ]] || fail 'The router did not select the requested server.'
+  if [ -n "$before_mode" ] && [[ "$status" != "vpn: $before_mode,"* ]]; then
+    fail 'Server selected, but the VPN changed on/off state. Check my-vpn status.'
+  fi
+}
+
+command=${1:-status}
+case "$command" in
+  help|-h|--help) usage ;;
+  switch)
+    [ "$#" -le 2 ] || fail 'Usage: my-vpn switch [NAME]'
+    switch_server "${2:-}"
+    ;;
+  status|servers|on|off)
+    [ "$#" -le 1 ] || fail "Usage: my-vpn $command"
+    case "$command" in
+      status) remote 'vpn-mode status' ;;
+      servers) load_servers; show_servers ;;
+      on|off)
+        remote "vpn-mode $command" >/dev/null
+        status=$(remote 'vpn-mode status')
+        printf '%s\n' "$status"
+        [[ "$status" == "vpn: $command,"* ]] || fail "Router VPN did not turn $command."
+        ;;
+    esac
+    ;;
+  *) usage >&2; exit 2 ;;
+esac

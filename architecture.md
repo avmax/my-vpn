@@ -6,7 +6,7 @@ for measurements behind the decisions see [tests/RESULTS.md](tests/RESULTS.md).
 ## Goal
 
 A VPN for a Moscow household that survives Roskomnadzor's DPI (TSPU), sends only **foreign** traffic abroad, and keeps
-**Russian** services on a Russian address. At home the router does the work for every device; away from home the Mac and the
+**Russian** services on a Russian address. At home the router does the work for devices assigned to `xkeen`; away from home the Mac and the
 iPhone use an app that switches itself on. A Moscow exit is planned for travelling abroad.
 
 ## Picture
@@ -18,7 +18,7 @@ iPhone use an app that switches itself on. A Moscow exit is planned for travelli
  │ XKeen (Xray), policy `xkeen`  │                   │  Reality + Vision  (443, or 8443 on a   │    ChatGPT, Claude, YouTube,
  │ vpn-mode on|off|server NAME   │                   │  shared host)                           │    Google, Netflix …
  └───────────────────────────────┘                   │ Caddy: real website + subscriptions     │
-   devices on home Wi-Fi: no apps                    │ AmneziaWG (UDP fallback)                │
+   policy-assigned devices: no apps                  │ AmneziaWG (UDP fallback)                │
                                                      │ awg link to Moscow (planned) ───┐       │
  AWAY (cellular / other Wi-Fi)                       └─────────────────────────────────┼───────┘
  ┌───────────────────────────────┐   VLESS+Reality          ▲                           ▼
@@ -28,18 +28,21 @@ iPhone use an app that switches itself on. A Moscow exit is planned for travelli
  Russian destinations always leave directly from wherever the device is └──────────────────────────────┘
 ```
 
-**Today (2026-10-02):** everything above runs except the Moscow node.
+**Deployment layout (updated 2026-12-19):** the Moscow node and native router AmneziaWG fallback are not commissioned.
+For dated health checks and the Almaty subscription outage, see [README status](README.md#status-2026-12-19).
 
 | Exit | Where | Role |
 |---|---|---|
-| `hostung-de` 213.209.135.6 | hostung.net VPS S-1 (Cherry Servers AS214159), geolocated Germany | default for the router and all devices; dedicated (`site.yml`), Reality on 443 + XHTTP + AmneziaWG |
-| `timeweb-almaty` 92.118.115.34 | Timeweb, Almaty (AS9123) | backup; *shared* production host, Xray alone on 8443; its route to Europe transits Moscow (Instagram flaky); publishes the subscriptions |
+| `hostung-de` 213.209.135.1 | Hostung; measured outbound .6 geolocated Sweden on Dec 19 | selected router exit; dedicated (`site.yml`), Reality on 443 + XHTTP + AmneziaWG. Old .6 and cover-domain DNS are retained during migration |
+| `timeweb-almaty` 92.118.115.34 | Timeweb, Almaty | shared host, Xray on 8443; configured subscription origin. Dec 19: SSH/HTTPS unreachable; not a verified working backup |
+| `xorek-de` 64.188.119.205 | Xorek; Nov 25 tunnel test geolocated Germany | shared host, Xray on 8443; service active via Hostung on Dec 19. Last direct home tunnel test failed |
 
 ## Modes
 
 | Where | State | Russian destinations | Foreign destinations | How it switches |
 |---|---|---|---|---|
-| Home Wi-Fi (router) | `vpn-mode on` | direct | exit server | SSH to the router (or a Shortcut) |
+| Home Wi-Fi, `xkeen` devices | `my-vpn on` | direct | exit server | Mac CLI over SSH to the router (or a Shortcut) |
+| Home Wi-Fi, unassigned devices | any | direct | direct | register the current Wi-Fi MAC and assign `xkeen` to enable VPN |
 | Home Wi-Fi (router) | `vpn-mode server NAME` | direct | the chosen exit | same; `vpn-mode servers` lists them |
 | Home Wi-Fi (router) | `vpn-mode off` | direct | direct | same |
 | Mac / iPhone away | Shadowrocket connected | direct | exit server | automatic: On Demand connects off home Wi-Fi, disconnects on `Keenetic-0650` |
@@ -60,11 +63,11 @@ iPhone use an app that switches itself on. A Moscow exit is planned for travelli
 
 ## Protocols
 
-- **Primary: VLESS + Reality + XTLS-Vision over TCP.** To DPI it looks like a TLS 1.3 visit to a real website. Clients use
-  the **firefox** TLS fingerprint (Chrome/Safari fingerprints are flagged since June 2026), no multiplexing.
+- **Primary: VLESS + Reality + XTLS-Vision over TCP.** Clients use the tested **firefox** TLS fingerprint and no multiplexing.
+  Successful connectivity depends on the client and network; a TLS-like transport does not guarantee reachability.
   - Dedicated server: port 443, the imitated site is our own Caddy site on the server's own domain, so address, name and
     certificate all match.
-  - Shared host (`timeweb-almaty`): port 8443 (Caddy owns 443 there), imitating `kolesa.kz` (TLS 1.3, HTTP/2, own network).
+  - Shared hosts (`timeweb-almaty`, `xorek-de`): port 8443 (application HTTPS owns 443), target `kolesa.kz`.
 - **Secondary: VLESS over XHTTP** behind Caddy on the same 443, for when plain Reality gets frozen. Dedicated servers only.
 - **Fallback: AmneziaWG 2.0** (UDP, junk packets + a QUIC-shaped I1 packet). The router supports it natively (KeeneticOS 5.1).
   Dedicated servers only.
@@ -92,7 +95,7 @@ site's own links, optionally Claude) for review before it is appended to `custom
 
 ## Servers: two layouts
 
-| | Dedicated exit (`hostung-de`) | Shared host (`timeweb-almaty`) |
+| | Dedicated exit (`hostung-de`) | Shared hosts (`timeweb-almaty`, `xorek-de`) |
 |---|---|---|
 | Playbook | `ansible/site.yml` (base, awg, caddy, xray) | `ansible/xray-only.yml` (xray only) |
 | Open ports | 22, 80 (ACME + redirect), 443 (Reality; others see the real site), one UDP (AWG) | 8443 added; everything else untouched |
@@ -106,10 +109,12 @@ Devices subscribe to **`vpn.avmax.me`** (A record at GoDaddy): `https://vpn.avma
 device's server links, `…/avmax-split.conf` the rules, which name themselves as `update-url` so Shadowrocket refreshes them.
 Wrong paths and the bare domain return 404.
 
-- **Today:** the shared host `timeweb-almaty` publishes them: `ansible/sub-shared.yml` adds one validated `import` line and one site
-  file to its Caddy and copies the files; its production sites are untouched.
-- **Option:** the dedicated exit can publish them with its own Caddy (`site.yml`); moving the `vpn` DNS record moves the
-  service, and the addresses on the devices never change.
+- **Configured origin:** `timeweb-almaty`; currently unreachable (Dec 19). `ansible/sub-shared.yml` adds one validated
+  `import` line and one site file to its Caddy and copies the files. A successful publish requires fetching the files afterward.
+- **Migration option:** first configure the destination to serve `vpn.avmax.me` with the existing private URL paths and a
+  valid certificate, preserving its separate Reality cover site. The current dedicated-host template serves its inventory
+  `vpn_domain` (Hostung's cover domain), so changing DNS alone is insufficient. Verify the destination before moving the
+  `vpn` DNS record; the URLs on devices can then remain unchanged.
 - **Enrolment:** Mac via the `shadowrocket://add/sub://…` link and the config URL; iPhone by scanning two generated QR codes
   with the Camera app (`clients/out/<device>/shadowrocket-1-subscribe.png`, `…-2-rules.png`).
 
@@ -117,8 +122,8 @@ Wrong paths and the bare domain return 404.
 
 `scripts/init-secrets.py` creates `secrets/secrets.yml` once (gitignored, back it up): Reality X25519 key pair, per-device
 UUIDs (home and abroad) and short IDs, AmneziaWG keys and obfuscation parameters, the Moscow-link keys, the XHTTP path and the
-subscription token. Generated client files land in `clients/out/` (gitignored). Server links and QR codes are logins: share
-them only between your own devices.
+subscription token. Generated client files land in `clients/out/` (gitignored). Server links and QR codes are logins;
+the routing config also contains a private subscription-token update URL. Share them only between your own devices.
 
 ## DNS and IPv6
 
@@ -128,17 +133,13 @@ them only between your own devices.
 
 ## Constraints and decisions
 
-- **Xray stays on 26.7.28.** From 26.9.8, Reality servers demand an ML-KEM key share that Shadowrocket 2.2.92 does not send
-  (connections look up, nothing loads). Upgrade only after Shadowrocket and XKeen's core handle it.
-- **No Russian transit.** An exit whose route to Europe passes through Russia inherits Russian filtering. `tests/availability.sh`
-  flags any Russian hop; `timeweb-almaty` fails this check.
-- **Hosters.** The deciding pre-rent check is TLS on 443 from the home line (`tests/reach.sh`, then `tests/router-tunnel.sh`).
-  Passes: hostung.net / Cherry Servers (Germany). Dead or frozen from MGTS: Hetzner, Vultr, Linode, Scaleway, VDSina
-  Amsterdam (two addresses). OVH trickles. HostKey is fast but excludes Russian residents. Sanctioned: Aeza, PQ.Hosting.
-  Timeweb's foreign ranges are reported as seen from Russia.
+- **Xray stays on the tested 26.7.28 pin.** A prior upgrade to 26.9.8 failed with Shadowrocket 2.2.92.
+  Re-test actual Mac/iPhone clients and XKeen before upgrading. A connected-but-stalled tunnel also has other possible causes.
+- **Transit and hosters.** Historical measurements, including Almaty's route through Moscow, are in `tests/RESULTS.md`.
+  Traceroute country labels and a provider name do not establish current reachability. Verify the actual IP, listener,
+  sustained transfer and applications from home and mobile networks; Hostung's replacement IP worked where its old IP failed.
 - **Router.** Keenetic's network accelerator (PPE) is off: it takes over established UDP flows and skips XKeen's TPROXY,
   which froze call audio every few minutes. Dropbear's PID file lives in RAM: a stale one on the stick blocked SSH after reboots.
-- **Legal.** Personal use is not an offence in Russia; sharing or advertising the server is. Keep it to your own devices.
 
 ## Known limits
 

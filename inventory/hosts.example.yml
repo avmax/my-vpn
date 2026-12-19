@@ -24,9 +24,16 @@ all:
           xray_reality_port: 8443
           reality_target: "kolesa.kz:443"
           reality_server_name: kolesa.kz
+        xorek-de:                          # shared VetPodbor host; use xray-only.yml, never site.yml
+          ansible_host: 198.51.100.6
+          xray_reality_port: 8443
+          reality_target: "kolesa.kz:443"
+          reality_server_name: kolesa.kz
+          ready: false                     # remove after tunnel verification
     no_deploy:
       hosts:
         timeweb-almaty: {}
+        xorek-de: {}
     standby:
       hosts: {}
     msk:
